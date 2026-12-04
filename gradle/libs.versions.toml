@@ -1,5 +1,5 @@
 [versions]
-kotlin = "2.5.0-RC"
+kotlin = "2.5.0-RC2"
 commonmark = "0.32.0"
 snakeyaml-engine = "3.2"
 
