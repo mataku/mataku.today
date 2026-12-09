@@ -58,5 +58,5 @@ tags:
 
 ## Deployment
 
-- `output/` is deployed as Cloudflare Worker Assets (configured in `cloudflare.config.ts` / `wrangler.config.ts` for the `cf` CLI)
+- `output/` is deployed as Cloudflare Worker Assets (the Worker is configured in `cloudflare.config.ts` for the `cf` CLI; `cf build` delegates to Vite with `@cloudflare/vite-plugin`, and `publicDir` in `vite.config.ts` selects `output/` as the assets directory)
 - GitHub Actions (`.github/workflows/deploy.yaml`) runs on push to `develop`: generate → build-worker → cf deploy → cf cache purge
