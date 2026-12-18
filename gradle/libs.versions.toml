@@ -1,6 +1,6 @@
 [versions]
 kotlin = "2.5.0"
-commonmark = "0.32.0"
+commonmark = "0.33.0"
 snakeyaml-engine = "3.2"
 
 [libraries]
