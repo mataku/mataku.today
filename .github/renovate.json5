@@ -1,7 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "github>mataku/renovate-config:default.json5"
+    "github>mataku/renovate-config:default.json5",
+    "github>mataku/renovate-config:gradle.json5"
   ],
   "schedule": [
     "* 15-23 * * 5"
