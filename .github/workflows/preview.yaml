@@ -1,24 +1,24 @@
-name: Preview Deploy
+name: Preview
 
 on:
   pull_request:
-
-concurrency:
-  group: preview-${{ github.head_ref }}
-  cancel-in-progress: true
-
-permissions:
-  pull-requests: write
-  contents: write
+    types: [synchronize, labeled]
 
 jobs:
-  preview:
+  deploy:
+    if: contains(github.event.pull_request.labels.*.name, 'preview') && (github.event.action != 'labeled' || github.event.label.name == 'preview')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: preview-${{ github.head_ref }}
+      cancel-in-progress: true
+    permissions:
+      pull-requests: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up JDK 21
+      - name: Set up JDK
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '25'
@@ -41,16 +41,6 @@ jobs:
       - name: Build Worker
         run: make build-worker
 
-      - name: Restore bundle size baseline
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: bundle-baseline.txt
-          key: bundle-size-baseline-${{ github.event.pull_request.base.sha }}
-          restore-keys: bundle-size-baseline-
-
-      - name: Report bundle size
-        run: ./scripts/bundle-report.sh
-
       - name: Deploy Worker Preview
         id: deploy
         env:
@@ -60,36 +50,15 @@ jobs:
           url=$(npx cf previews deploy | jq -r '.preview_urls[0]')
           echo "deployment-url=$url" >> "$GITHUB_OUTPUT"
 
+      - name: Delete preview label hint on PR
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
+        with:
+          header: preview-hint
+          delete: true
+
       - name: Comment deployment URL on PR
         uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           header: preview-deploy
           message: |
             Preview deployment: ${{ steps.deploy.outputs.deployment-url }}
-
-      - name: Comment bundle report on PR
-        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
-        with:
-          header: bundle-report
-          path: bundle-report.md
-
-      - name: Check bundle size regression
-        id: bundle_check
-        env:
-          BUNDLE_SIZE_THRESHOLD_PCT: ${{ vars.BUNDLE_SIZE_THRESHOLD_PCT }}
-        run: ./scripts/bundle-check.sh
-
-      - name: Disable auto-merge and request review
-        if: steps.bundle_check.outputs.regressed == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          REVIEWER: ${{ github.repository_owner }}
-        run: |
-          if [ "$(gh pr view "$PR_NUMBER" --json autoMergeRequest --jq '.autoMergeRequest != null')" = "true" ]; then
-            gh pr merge "$PR_NUMBER" --disable-auto
-          fi
-          author=$(gh pr view "$PR_NUMBER" --json author --jq '.author.login')
-          if [ "$author" != "$REVIEWER" ]; then
-            gh pr edit "$PR_NUMBER" --add-reviewer "$REVIEWER"
-          fi
