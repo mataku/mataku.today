@@ -1,0 +1,108 @@
+name: Build
+
+on:
+  pull_request:
+
+concurrency:
+  group: build-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pull-requests: write
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate articles
+        run: make generate
+
+      - name: Build Worker
+        run: make build-worker
+
+      - name: Restore bundle size baseline
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bundle-baseline.txt
+          key: bundle-size-baseline-${{ github.event.pull_request.base.sha }}
+          restore-keys: bundle-size-baseline-
+
+      - name: Report bundle size
+        run: |
+          ./scripts/bundle-report.sh
+          cat bundle-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      # Queried live because bots enable auto-merge right after opening the PR,
+      # so the event payload still reports it as disabled.
+      - name: Check auto-merge
+        id: auto_merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          enabled=$(gh pr view "$PR_NUMBER" --json autoMergeRequest --jq '.autoMergeRequest != null')
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+
+      - name: Comment preview label hint on PR
+        if: "!contains(github.event.pull_request.labels.*.name, 'preview') && steps.auto_merge.outputs.enabled != 'true'"
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
+        with:
+          header: preview-hint
+          message: |
+            > [!NOTE]
+            > If you need a preview deployment for this PR, add the `preview` label.
+
+      - name: Check bundle size regression
+        id: bundle_check
+        env:
+          BUNDLE_SIZE_THRESHOLD_PCT: ${{ vars.BUNDLE_SIZE_THRESHOLD_PCT }}
+        run: ./scripts/bundle-check.sh
+
+      - name: Comment bundle report on PR
+        if: steps.bundle_check.outputs.regressed == 'true'
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
+        with:
+          header: bundle-report
+          path: bundle-report.md
+
+      - name: Delete resolved bundle report on PR
+        if: steps.bundle_check.outputs.regressed != 'true'
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
+        with:
+          header: bundle-report
+          delete: true
+
+      - name: Disable auto-merge and request review
+        if: steps.bundle_check.outputs.regressed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REVIEWER: ${{ github.repository_owner }}
+        run: |
+          if [ "$(gh pr view "$PR_NUMBER" --json autoMergeRequest --jq '.autoMergeRequest != null')" = "true" ]; then
+            gh pr merge "$PR_NUMBER" --disable-auto
+          fi
+          author=$(gh pr view "$PR_NUMBER" --json author --jq '.author.login')
+          if [ "$author" != "$REVIEWER" ]; then
+            gh pr edit "$PR_NUMBER" --add-reviewer "$REVIEWER"
+          fi
